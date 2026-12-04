@@ -365,7 +365,7 @@ const FOLIAGE = buildFoliage(1600);
 const GARLAND = buildGarland(320);
 const ORNAMENTS = buildOrnaments(46);
 const TWINKLES = buildTwinkles(120);
-const FLAKES = buildSnow(170);
+const FLAKES = buildSnow(300);
 const STARS = Array.from({ length: 150 }, () => ({
   x: Math.random(), y: Math.random() * 0.75, r: 0.5 + Math.random() * 1.3,
   sp: 0.5 + Math.random() * 2.5, ph: Math.random() * TWO_PI
@@ -382,7 +382,8 @@ const SNOW_BASE = Array.from({ length: 260 }, () => ({
 const SRC = [
   '// tree.js : sapin, guirlandes, décors et neige',
   radiusAt, buildFoliage, buildTrunk, buildGarland,
-  buildOrnaments, buildSnow, drawGift, drawSleigh
+  buildOrnaments, buildSnow, drawGift, drawSleigh,
+  drawFairyLights, drawCandle
 ].map(v => (typeof v === 'string' ? v : v.toString())).join('\n\n');
 const srcLines = SRC.split('\n');
 const lineStarts = [];
@@ -455,6 +456,397 @@ function syncCode() {
   }
 }
 
+/* ---------- Ambiance : décor, lumières, particules ---------- */
+// Guirlande lumineuse qui pend en travers de l'écran
+const FAIRY = Array.from({ length: 34 }, (_, i) => ({
+  u: i / 33,
+  col: ['#ffd27a', '#ff7a6b', '#fff1c9', '#8fd3ff', '#ffb36b'][i % 5],
+  ph: Math.random() * TWO_PI
+}));
+
+// Collines enneigées au loin, avec des chalets éclairés
+const HILLS = [
+  { base: 0.66, amp: 0.05, freq: 1.3, phase: 0.4, col: '#101c38' },
+  { base: 0.74, amp: 0.04, freq: 2.1, phase: 2.2, col: '#0b1530' }
+];
+const CABINS = [
+  { x: 0.12, s: 1 }, { x: 0.80, s: 0.8 }, { x: 0.52, s: 0.6 }
+];
+
+// Poussière dorée qui monte autour du sapin
+const DUST = Array.from({ length: 46 }, () => ({
+  x: Math.random(), y: Math.random(), v: 0.01 + Math.random() * 0.025,
+  sw: Math.random() * TWO_PI
+}));
+let particles = [];
+let shooting = null, nextShooting = 6;
+
+// Montagnes enneigées au fond : sommets répartis sur l'écran
+const PEAKS = Array.from({ length: 7 }, (_, i) => ({
+  x: (i + 0.3 + Math.random() * 0.4) / 7,
+  h: 0.22 + Math.random() * 0.16,
+  w: 0.14 + Math.random() * 0.1
+}));
+
+// Profil de crête : le plus haut des sommets à cette position
+function mountainY(x) {
+  let top = H * 0.66;
+  for (const pk of PEAKS) {
+    const d = Math.abs(x / W - pk.x) / pk.w;
+    if (d < 1) top = Math.min(top, H * 0.66 - pk.h * H * (1 - d));
+  }
+  return top;
+}
+
+function drawMountains(p) {
+  if (p <= 0) return;
+  ctx.globalAlpha = p;
+  const g = ctx.createLinearGradient(0, H * 0.35, 0, H * 0.7);
+  g.addColorStop(0, '#22345f');
+  g.addColorStop(1, '#14204a');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(0, H);
+  for (let x = 0; x <= W + 4; x += 4) ctx.lineTo(x, mountainY(x));
+  ctx.lineTo(W, H);
+  ctx.closePath();
+  ctx.fill();
+  // neige sur les sommets
+  ctx.fillStyle = '#e6eeff';
+  for (const pk of PEAKS) {
+    const ax = pk.x * W, ay = H * 0.66 - pk.h * H;
+    const capH = pk.h * H * 0.3;
+    const cw = pk.w * W * 0.3;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(ax + cw, ay + capH * 0.8);
+    ctx.lineTo(ax + cw * 0.4, ay + capH * 0.65);
+    ctx.lineTo(ax, ay + capH);
+    ctx.lineTo(ax - cw * 0.5, ay + capH * 0.7);
+    ctx.lineTo(ax - cw, ay + capH * 0.8);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// Skieurs minuscules qui descendent les pentes
+const SKIERS = Array.from({ length: 6 }, (_, i) => ({
+  t: Math.random(),
+  sp: 0.012 + Math.random() * 0.01,
+  col: ['#ff5a5a', '#ffd23f', '#6bd3ff', '#ffffff', '#ff9ad5', '#7dff9a'][i]
+}));
+
+function drawSkier(x, y, col) {
+  const s = Math.max(1, H * 0.008);
+  // traînée de neige
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.moveTo(x - s * 4, y + 0.5);
+  ctx.lineTo(x - s * 1.2, y + 0.5);
+  ctx.stroke();
+  // skis
+  ctx.strokeStyle = '#e8eef9';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x - s * 1.2, y + 0.5);
+  ctx.lineTo(x + s * 1.2, y + 0.5);
+  ctx.stroke();
+  // bâtons
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.4, y - s * 1.3);
+  ctx.lineTo(x - s * 1.0, y);
+  ctx.moveTo(x + s * 0.4, y - s * 1.3);
+  ctx.lineTo(x + s * 1.0, y);
+  ctx.stroke();
+  // corps
+  ctx.strokeStyle = col;
+  ctx.lineWidth = Math.max(1.2, s * 0.6);
+  ctx.beginPath();
+  ctx.moveTo(x, y - s * 1.6);
+  ctx.lineTo(x, y - s * 0.2);
+  ctx.stroke();
+  // tête
+  ctx.fillStyle = col;
+  ctx.beginPath();
+  ctx.arc(x, y - s * 2.1, s * 0.45, 0, TWO_PI);
+  ctx.fill();
+}
+
+function drawSkiers(t) {
+  for (const sk of SKIERS) {
+    const u = (sk.t + t * sk.sp) % 1;
+    const x = u * W;
+    // le skieur suit la pente ; il s'estompe aux bords de l'écran
+    ctx.globalAlpha = Math.min(1, Math.min(u, 1 - u) * 8);
+    drawSkier(x, hillY(0, x) + 1, sk.col);
+  }
+}
+
+// Flocons doux et flous, plus proches et plus lents
+const SOFT = Array.from({ length: 70 }, () => ({
+  x: Math.random(),
+  y: Math.random(),
+  v: 0.06 + Math.random() * 0.05,
+  r: 1.2 + Math.random() * 2.2,
+  sw: 0.3 + Math.random() * 0.5,
+  ph: Math.random() * TWO_PI
+}));
+
+function drawSoftSnow(step) {
+  ctx.fillStyle = '#ffffff';
+  ctx.globalAlpha = 0.35;
+  for (const f of SOFT) {
+    f.y += f.v * step;
+    if (f.y > 1.02) { f.y = -0.02; f.x = Math.random(); }
+    const raw = f.x * W + Math.sin(time * f.sw + f.ph) * 22;
+    const px = ((raw % W) + W) % W;
+    ctx.beginPath();
+    ctx.arc(px, f.y * H, f.r, 0, TWO_PI);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function hillY(li, x) {
+  const L = HILLS[li];
+  return H * L.base - Math.sin(x / W * Math.PI * L.freq + L.phase) * H * L.amp;
+}
+
+function drawHillLayer(li) {
+  ctx.fillStyle = HILLS[li].col;
+  ctx.beginPath();
+  ctx.moveTo(0, H);
+  for (let x = 0; x <= W + 8; x += 8) ctx.lineTo(x, hillY(li, x));
+  ctx.lineTo(W, H);
+  ctx.closePath();
+  ctx.fill();
+}
+
+// Chalet en silhouette, fenêtre chaude qui vacille, fumée qui monte
+function drawCabin(x, y, k) {
+  const w = H * 0.045 * k, h = H * 0.03 * k;
+  ctx.fillStyle = '#170f2c';
+  ctx.fillRect(x - w / 2, y - h, w, h);
+  ctx.beginPath();
+  ctx.moveTo(x - w * 0.6, y - h);
+  ctx.lineTo(x, y - h - h * 0.8);
+  ctx.lineTo(x + w * 0.6, y - h);
+  ctx.closePath();
+  ctx.fill();
+  const flick = 0.8 + 0.2 * Math.sin(time * 7 + x) * Math.sin(time * 2.3 + y);
+  ctx.fillStyle = 'rgba(255,190,90,' + flick + ')';
+  ctx.fillRect(x - w * 0.18, y - h * 0.7, w * 0.3, h * 0.35);
+  for (let i = 0; i < 3; i++) {
+    const q = (time * 0.25 + i / 3) % 1;
+    ctx.fillStyle = 'rgba(201,214,255,' + ((1 - q) * 0.22) + ')';
+    ctx.beginPath();
+    ctx.arc(x + w * 0.25 + Math.sin(q * 6 + i) * w * 0.1, y - h * 1.6 - q * H * 0.07, H * (0.006 + 0.012 * q), 0, TWO_PI);
+    ctx.fill();
+  }
+}
+
+function drawHills(p) {
+  if (p <= 0) return;
+  ctx.globalAlpha = p;
+  drawHillLayer(0);
+  for (const c of CABINS) {
+    const x = c.x * W;
+    drawCabin(x, hillY(0, x) + H * 0.01, c.s);
+  }
+  drawSkiers(time);
+  ctx.globalAlpha = p;
+  drawHillLayer(1);
+  ctx.globalAlpha = 1;
+}
+
+function drawMoon(p) {
+  if (p <= 0) return;
+  const r = Math.max(14, S * 0.07);
+  const x = W * 0.14, y = H * 0.2;
+  const g = ctx.createRadialGradient(x, y, r * 0.8, x, y, r * 4);
+  g.addColorStop(0, 'rgba(255,240,200,' + (0.28 * p) + ')');
+  g.addColorStop(1, 'rgba(255,240,200,0)');
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 4, 0, TWO_PI);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,243,209,' + (0.95 * p) + ')';
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TWO_PI);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(200,180,140,' + (0.35 * p) + ')';
+  ctx.beginPath();
+  ctx.arc(x - r * 0.3, y - r * 0.2, r * 0.22, 0, TWO_PI);
+  ctx.arc(x + r * 0.25, y + r * 0.3, r * 0.15, 0, TWO_PI);
+  ctx.fill();
+}
+
+// Guirlande en « smile » qui scintille en vague
+function drawFairyLights(p) {
+  if (p <= 0) return;
+  const at = (u) => ({ x: u * W, y: H * 0.03 + H * 0.09 * 4 * u * (1 - u) });
+  ctx.globalAlpha = p;
+  ctx.strokeStyle = 'rgba(60,70,95,0.9)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let i = 0; i <= 40; i++) {
+    const q = at(i / 40);
+    if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y);
+  }
+  ctx.stroke();
+  const r = Math.max(1.6, H * 0.004);
+  for (const f of FAIRY) {
+    const q = at(f.u);
+    const b = 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(time * 2.5 - f.u * 14 + f.ph * 0.15), 2);
+    ctx.globalAlpha = p * 0.2 * b;
+    ctx.fillStyle = f.col;
+    ctx.beginPath();
+    ctx.arc(q.x, q.y, r * 3, 0, TWO_PI);
+    ctx.fill();
+    ctx.globalAlpha = p * b;
+    ctx.beginPath();
+    ctx.arc(q.x, q.y, r, 0, TWO_PI);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// Bougie posée au sol, avec une flamme qui vacille
+function drawCandle(p) {
+  if (p <= 0) return;
+  const x = CX - S * 0.47, base = GROUND;
+  const w = S * 0.03, h = S * 0.09;
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#f5ecd7';
+  ctx.fillRect(x - w / 2, base - h, w, h);
+  const flick = 1 + 0.12 * Math.sin(time * 11) + 0.08 * Math.sin(time * 23 + 1);
+  const fx = x + Math.sin(time * 6) * S * 0.002;
+  const fy = base - h;
+  const fh = S * 0.045 * flick * p, fw = S * 0.016;
+  const glow = ctx.createRadialGradient(fx, fy, 0, fx, fy, S * 0.22);
+  glow.addColorStop(0, 'rgba(255,170,70,' + (0.45 * p) + ')');
+  glow.addColorStop(1, 'rgba(255,170,70,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(fx, fy, S * 0.22, 0, TWO_PI);
+  ctx.fill();
+  ctx.fillStyle = '#ffb347';
+  ctx.beginPath();
+  ctx.ellipse(fx, fy - fh * 0.5, fw * 0.5 * p, fh * 0.5, 0, 0, TWO_PI);
+  ctx.fill();
+  ctx.fillStyle = '#fff3c4';
+  ctx.beginPath();
+  ctx.ellipse(fx, fy - fh * 0.35, fw * 0.22 * p, fh * 0.3, 0, 0, TWO_PI);
+  ctx.fill();
+}
+
+function drawDust(p) {
+  if (p <= 0) return;
+  ctx.fillStyle = '#ffd98a';
+  for (const d of DUST) {
+    const y = GROUND - d.y * S * 1.05;
+    const x = CX + (d.x - 0.5) * S * 1.1 + Math.sin(time * 0.7 + d.sw) * 10;
+    ctx.globalAlpha = p * (0.25 + 0.35 * Math.pow(Math.sin(time * 2 + d.sw), 2));
+    ctx.beginPath();
+    ctx.arc(x, y, 1.3, 0, TWO_PI);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// Éclats colorés qui jaillissent au clic
+function spawnBurst(x, y) {
+  const cols = [GOLD, '#fff6d6', RED, BLUE];
+  for (let i = 0; i < 22; i++) {
+    const a = Math.random() * TWO_PI;
+    const v = 40 + Math.random() * 120;
+    particles.push({
+      x, y,
+      vx: Math.cos(a) * v,
+      vy: Math.sin(a) * v - 30,
+      life: 0.8 + Math.random() * 0.6,
+      col: cols[i % cols.length]
+    });
+  }
+}
+
+function drawParticles() {
+  for (const q of particles) {
+    ctx.globalAlpha = Math.max(0, Math.min(1, q.life / 1.2));
+    ctx.fillStyle = q.col;
+    ctx.beginPath();
+    ctx.arc(q.x, q.y, 2, 0, TWO_PI);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawShootingStar() {
+  if (!shooting) return;
+  const k = (time - shooting.t0) / shooting.dur;
+  const hx = shooting.x0 - k * W * 0.5, hy = shooting.y0 + k * H * 0.22;
+  const tx = hx + W * 0.12, ty = hy - H * 0.05;
+  const g = ctx.createLinearGradient(hx, hy, tx, ty);
+  g.addColorStop(0, 'rgba(255,255,255,0.95)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.globalAlpha = Math.sin(Math.min(1, k) * Math.PI);
+  ctx.strokeStyle = g;
+  ctx.lineWidth = 1.8;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(hx, hy);
+  ctx.lineTo(tx, ty);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+// Dégradé qui balaie le titre comme un reflet
+function titleGradient(x0, w) {
+  const g = ctx.createLinearGradient(x0, 0, x0 + w, 0);
+  const st = (v) => Math.max(0, Math.min(1, v));
+  const c = ((time * 0.18) % 1.6) - 0.3;
+  g.addColorStop(0, GOLD);
+  g.addColorStop(st(c - 0.15), GOLD);
+  g.addColorStop(st(c), '#fff6d6');
+  g.addColorStop(st(c + 0.15), GOLD);
+  g.addColorStop(1, GOLD);
+  return g;
+}
+
+function drawVignette() {
+  const g = ctx.createRadialGradient(W / 2, H * 0.45, Math.min(W, H) * 0.35, W / 2, H * 0.45, Math.max(W, H) * 0.75);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(0,0,0,0.45)');
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+}
+
+// Étoiles filantes, éclats et poussière : avancent avec le temps du spectacle
+function updateEffects(step) {
+  if (!shooting && time >= nextShooting) {
+    shooting = { t0: time, x0: W * (0.6 + Math.random() * 0.35), y0: H * (0.02 + Math.random() * 0.2), dur: 0.9 };
+  }
+  if (shooting && time - shooting.t0 > shooting.dur) {
+    shooting = null;
+    nextShooting = time + 7 + Math.random() * 9;
+  }
+  for (const q of particles) {
+    q.life -= step;
+    q.x += q.vx * step;
+    q.y += q.vy * step;
+    q.vy += 90 * step;
+  }
+  particles = particles.filter(q => q.life > 0);
+  for (const d of DUST) {
+    d.y -= d.v * step;
+    if (d.y < 0) d.y = 1;
+  }
+}
+
 /* ---------- Dimensionnement ---------- */
 function resize() {
   const r = sceneEl.getBoundingClientRect();
@@ -521,7 +913,8 @@ function drawSnowBase(p) {
 
 function drawLight(it) {
   const d = it.d;
-  const b = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(time * d.sp + d.ph));
+  // vague lumineuse qui parcourt la guirlande
+  const b = 0.3 + 0.7 * Math.pow(0.5 + 0.5 * Math.sin(time * 3.2 - d.order * 30), 2);
   const r = S * 0.0075 * it.s + 0.8;
   ctx.globalAlpha = 0.22 * b;
   ctx.fillStyle = d.col;
@@ -590,6 +983,14 @@ function drawStar(k) {
   ctx.beginPath();
   ctx.arc(cx, cy, R * 0.18, 0, TWO_PI);
   ctx.fill();
+  // rayons qui scintillent au sommet de leur pulsation
+  const spike = Math.max(0, Math.sin(time * 2.2));
+  ctx.strokeStyle = 'rgba(255,240,180,' + (0.6 * spike * k) + ')';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(cx - R * 2.2, cy); ctx.lineTo(cx + R * 2.2, cy);
+  ctx.moveTo(cx, cy - R * 2.2); ctx.lineTo(cx, cy + R * 2.2);
+  ctx.stroke();
 }
 
 function drawFlakes(step) {
@@ -626,8 +1027,8 @@ function drawTitle(p) {
   ctx.globalAlpha = 1;
   ctx.shadowColor = 'rgba(255,200,90,0.8)';
   ctx.shadowBlur = 14;
-  ctx.fillStyle = GOLD;
-  ctx.fillText(full.slice(0, n), x0, y);
+  ctx.fillStyle = titleGradient(x0, ctx.measureText(full).width);
+  ctx.fillText(full.slice(0, n), x0, y + Math.sin(time * 1.5) * 1.5);
   ctx.shadowBlur = 0;
 }
 
@@ -662,6 +1063,9 @@ function draw(step) {
   const pText = clamp01((time - 11.0) / 2.8);
 
   drawStarField();
+  drawMoon(clamp01((time - 0.3) / 1.5));
+  drawMountains(clamp01((time - 0.2) / 1.5));
+  drawHills(clamp01((time - 0.5) / 1.5));
   drawHalo(pFol);
   drawSnowBase(clamp01(time / 0.8));
 
@@ -743,11 +1147,16 @@ function draw(step) {
   }
   ctx.globalAlpha = 1;
 
+  drawFairyLights(clamp01((time - 2) / 2));
+  drawDust(clamp01((pFol - 0.5) * 2));
+
   // Cadeaux, un par un
   for (let i = 0; i < GIFTS.length; i++) {
     const k = clamp01((time - 8.8 - i * 0.35) / 0.9);
     if (k > 0) drawGift(GIFTS[i], easeOut(k));
   }
+
+  drawCandle(clamp01((time - 9.5) / 1));
 
   // Étoile dorée au sommet
   if (time >= 7.8) drawStar(easeOut(clamp01((time - 7.8) / 1.0)));
@@ -755,8 +1164,12 @@ function draw(step) {
   // Traîneau
   if (sleigh) drawSleigh((time - sleigh.t0) / sleigh.dur);
 
+  drawShootingStar();
+  drawParticles();
+  drawSoftSnow(step);
   drawFlakes(step);
   drawTitle(pText);
+  drawVignette();
   ctx.globalAlpha = 1;
 }
 
@@ -785,6 +1198,7 @@ function frame(now) {
     codePos += step * CODE_CPS;
     if (codePos > SRC.length + 150) { codePos = 0; clearCode(); }
     updateSleigh();
+    updateEffects(step);
   }
   syncCode();
   draw(step);
@@ -808,6 +1222,12 @@ btnReplay.addEventListener('click', () => {
   paused = false;
   btnPause.textContent = 'Pause';
   btnPause.setAttribute('aria-pressed', 'false');
+});
+
+// Clic ou toucher : éclats colorés à l'endroit touché
+canvas.addEventListener('pointerdown', (e) => {
+  const r = canvas.getBoundingClientRect();
+  spawnBurst(e.clientX - r.left, e.clientY - r.top);
 });
 
 window.addEventListener('resize', resize);
